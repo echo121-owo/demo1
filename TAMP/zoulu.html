@@ -73,8 +73,8 @@ dialog a{color:inherit}
 <div class="summary"><b>步行轨迹</b><span id="awake">暂停后可保存</span></div>
 <div><small>距离 · 公里</small><strong id="distance">0.00</strong></div>
 <div><small>记录时长</small><strong id="duration">00:00:00</strong></div>
-<div id="nav" hidden><a id="directions" target="_blank" rel="noopener noreferrer">步行导航到存档点 ↗</a><button id="dismiss" aria-label="关闭导航">×</button></div>
-<div class="actions"><button id="toggle">开始记录</button><button id="save" hidden>保存本次</button></div>
+<div id="nav" hidden><a id="directions" target="_blank" rel="noopener noreferrer">驾车导航到存档点 ↗</a><button id="dismiss" aria-label="关闭导航">×</button></div>
+<div class="actions"><button id="toggle">开启新的区域</button><button id="save" hidden>保存本次</button></div>
 </div></footer>
 </main>
 <dialog id="library" aria-labelledby="lib-title">
@@ -264,6 +264,7 @@ function init(){
   }
   // 分段保存经纬度。每个点用两个 32 位整数，精度为千万分之一度。
   const parts=[], pins=[], pinPoints=[];
+  let routeId=null; // 恢复时沿用原存档主键，新区域由 IndexedDB 分配主键。
   let dirty=false, dbPromise, lookupAllowed, lastLookup=0;
   const places=new Map();
   function pack(points){
@@ -294,7 +295,9 @@ function init(){
       const tx=db.transaction('routes','readwrite');
       tx.oncomplete=resolve;
       tx.onabort=()=>reject(tx.error);
-      tx.objectStore('routes').add(record);
+      const routes=tx.objectStore('routes');
+      if(routeId===null)routes.add(record);
+      else routes.put(record,routeId);
     });
   }
   const pad=n=>String(n).padStart(2,'0');
@@ -330,13 +333,14 @@ function init(){
     parts.length=pinPoints.length=tracks.features.length=0;
     pins.splice(0).forEach(m=>m.remove());
     nextPin=meters=elapsed=0;
+    routeId=null;
     dirty=false;
     segment=[];drawn=[];
     map.getSource('track')?.setData(tracks);
     el('distance').textContent='0.00';
     clock();
     el('nav').hidden=el('save').hidden=true;
-    el('toggle').textContent='开始记录';
+    el('toggle').textContent='开启新的区域';
   }
   el('save').onclick=async()=>{
     if(active || !dirty)return;
@@ -390,11 +394,12 @@ function init(){
     }
     return cv;
   }
-  function restore(r){
+  function restore(r,id){
     if(active){alert('请先暂停当前记录。');return}
     if(dirty && !confirm('当前路线尚未保存。放弃当前路线并打开这条存档吗？'))return;
     el('library').close();
     clearRoute();
+    routeId=id;
     for(const data of r.parts){
       const raw=unpack(data);
       parts.push(raw);
@@ -410,7 +415,7 @@ function init(){
     const end=parts.at(-1).at(-1);
     follow=false;
     center(end);
-    el('directions').href='https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(end[1]+','+end[0])+'&travelmode=walking';
+    el('directions').href='https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(end[1]+','+end[0])+'&travelmode=driving';
     el('nav').hidden=false;
     el('toggle').textContent='继续记录';
     report('已恢复 · 暂停中',true);
@@ -440,7 +445,7 @@ function init(){
         const id=c.key;
         open.onclick=()=>{
           const get=db.transaction('routes').objectStore('routes').get(id);
-          get.onsuccess=()=>restore(get.result);
+          get.onsuccess=()=>restore(get.result,id);
           get.onerror=()=>alert('无法读取此路线');
         };
         info.append(name,meta,open);
