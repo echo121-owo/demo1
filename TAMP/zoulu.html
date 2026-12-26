@@ -30,7 +30,11 @@ strong{font:650 clamp(24px,7vw,34px) system-ui;font-variant-numeric:tabular-nums
 #toggle.active{background:#ffe2d8;color:#912f17}
 #awake{font-size:12px;color:#bbcfdd;align-self:center}
 .summary{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}
-.user{width:24px;height:24px;border-radius:50%;border:3px solid white;background:#1574ff;box-shadow:0 1px 6px #003a8299}
+.pin{pointer-events:none;display:grid;justify-items:center;padding-bottom:1px;filter:drop-shadow(0 1px 2px #10263866);--ink:#b84415}
+.pin.start{--ink:#00765c}
+.pin b{display:grid;place-items:center;min-width:30px;height:30px;padding:0 5px;border-radius:18px;background:var(--ink);border:2px solid white;color:white;font:bold 15px system-ui}
+.pin:after{content:"";width:3px;height:19px;background:var(--ink)}
+.user{z-index:1;width:24px;height:24px;border-radius:50%;border:3px solid white;background:#1574ff;box-shadow:0 1px 6px #003a8299}
 .user:before{content:'';position:absolute;inset:-4px;background:#187bff40;border-radius:50%;animation:pulse 2s infinite;z-index:-1}
 @keyframes pulse{to{transform:scale(2.3);opacity:0}}
 .user i{position:absolute;left:-2px;bottom:24px;width:22px;height:18px;background:#075edb;clip-path:polygon(50% 0,100% 100%,50% 76%,0 100%)}
@@ -78,7 +82,29 @@ function init(){
   const tracks={type:'FeatureCollection',features:[]};
   let segment, last, meters=0, elapsed=0, started, timer, watch=null, follow=false;
   let generation=0, pending, timeout, lastUpdate=-Infinity, wake=null;
-  const recording=()=>watch!==null;
+  let active=false, nextPin=0, drawn, latest;
+  const recording=()=>active;
+  function pin(point){
+    const n=nextPin++;
+    const node=document.createElement('div');
+    node.className=n===0?'pin start':'pin';
+    node.setAttribute('aria-label',n===0?'起点':'暂停 '+n);
+    const label=document.createElement('b');
+    label.textContent=n;
+    node.append(label);
+    new maplibregl.Marker({element:node,anchor:'bottom'}).setLngLat(point).addTo(map);
+  }
+  // 只调整显示线的中间点，原始定位、端点和里程保持不变。
+  function soften(a,b,c){
+    const scale=Math.cos(b[1]*Math.PI/180);
+    const x=(a[0]-b[0]+(c[0]-b[0]))*0.2;
+    const y=(a[1]-b[1]+(c[1]-b[1]))*0.2;
+    const shift=Math.hypot(x*scale,y)*111320;
+    // 跳过断续信号造成的长跨度，单点位移限制在约 0.6 米。
+    if([a,c].some(p=>Math.hypot((p[0]-b[0])*scale,p[1]-b[1])*111320>6))return b;
+    const k=shift>0.6?0.6/shift:1;
+    return [b[0]+x*k,b[1]+y*k];
+  }
   map.on('load',()=>{
     map.addSource('track',{type:'geojson',data:tracks});
     for(const [id,color,width] of [['outline','#fff',9],['route','#096fe5',5]]){
@@ -106,35 +132,41 @@ function init(){
     return Math.atan2(Math.sin(d)*Math.cos(v*r),
       Math.cos(y*r)*Math.sin(v*r)-Math.sin(y*r)*Math.cos(v*r)*Math.cos(d))/r;
   }
-  function show({coords:c},save){
-    const point=[c.longitude,c.latitude];
-    let angle=c.heading;
-    if(save){
-      if(segment.length){
-        const prev=segment[segment.length-1];
-        meters+=maplibregl.LngLat.convert(prev).distanceTo(maplibregl.LngLat.convert(point));
-        el('distance').textContent=(meters/1000).toFixed(2);
-        if(!Number.isFinite(angle) && (prev[0]!==point[0] || prev[1]!==point[1]))
-          angle=bearing(prev,point);
-      }
-      segment.push(point);
-      if(segment.length===2) tracks.features.push({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:segment}});
-      if(segment.length>=2) map.getSource('track')?.setData(tracks);
+  function append(point){
+    const n=segment.length;
+    if(!nextPin)pin(point);
+    if(n){
+      meters+=maplibregl.LngLat.convert(segment[n-1]).distanceTo(maplibregl.LngLat.convert(point));
+      el('distance').textContent=(meters/1000).toFixed(2);
     }
-    arrow.hidden=!save || c.speed===0 || !Number.isFinite(angle);
+    segment.push(point);
+    drawn.push(point);
+    if(n>=2)drawn[n-1]=soften(segment[n-2],segment[n-1],point);
+    if(n===1)tracks.features.push({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:drawn}});
+    if(n)map.getSource('track')?.setData(tracks);
+  }
+  function show(pos,save){
+    const c=pos.coords, point=[c.longitude,c.latitude];
+    latest=pos;
+    let angle=c.heading;
+    if(!Number.isFinite(angle) && last && (last[0]!==point[0] || last[1]!==point[1]))
+      angle=bearing(last,point);
+    if(save)append(point);
+    arrow.hidden=watch===null || c.speed===0 || !Number.isFinite(angle);
     marker.setRotation(arrow.hidden?0:angle).setLngLat(point);
-    if(!last) marker.addTo(map);
+    if(!last)marker.addTo(map);
     last=point;
     if(follow){
-      if(!save || segment.length===1) center(point);
+      if(watch===null || (save && segment.length===1))center(point);
       else map.setCenter(point);
     }
-    report((save?'记录中':'已定位')+' · 精度约 '+Math.round(c.accuracy)+' 米',true);
+    const mode=save?'记录中':watch===null?'已定位':'已暂停 · 定位中';
+    report(mode+' · 精度约 '+Math.round(c.accuracy)+' 米',true);
   }
   // 每 100 毫秒最多绘制一次，保留窗口内最新的定位。
   function flush(){
     timeout=null;
-    if(pending){lastUpdate=performance.now();show(pending,true);pending=null}
+    if(pending){lastUpdate=performance.now();show(pending,active);pending=null}
   }
   function queue(pos){
     pending=pos;
@@ -146,7 +178,7 @@ function init(){
       .map(n=>String(n).padStart(2,'0')).join(':');
   }
   async function keepAwake(){
-    if(!recording() || document.hidden || wake) return;
+    if(watch===null || document.hidden || wake) return;
     const token=generation;
     el('awake').textContent='请保持亮屏';
     try{
@@ -160,44 +192,60 @@ function init(){
     }catch{ /* 无权限或省电模式下由用户保持亮屏 */ }
   }
   document.addEventListener('visibilitychange',keepAwake);
-  function stop(){
-    generation++;
-    geo.clearWatch(watch);
+  function pause(mark=true){
     clearTimeout(timeout);
     flush();
+    if(mark && segment.length)pin(segment[segment.length-1]);
     elapsed+=Date.now()-started;
-    watch=null;
+    active=false;
     clearInterval(timer);
     clock();
-    arrow.hidden=true;
-    wake?.release();
-    wake=null;
-    el('awake').textContent='仅本次页面保留';
     el('toggle').textContent='继续记录';
     el('toggle').classList.remove('active');
-    report('已暂停');
+    report('已暂停 · 定位中',true);
   }
   function fail(err){
-    if(err.code===1 && recording())stop();
-    report(err.code===1?'请允许浏览器访问位置':recording()?'等待定位信号…':'定位失败，请重试');
+    if(err.code===1 && watch!==null){
+      if(active)pause(false);
+      geo.clearWatch(watch);
+      watch=null;
+      generation++;
+      clearTimeout(timeout);
+      pending=timeout=latest=null;
+      wake?.release();
+      wake=null;
+      arrow.hidden=true;
+      el('awake').textContent='仅本次页面保留';
+    }
+    report(err.code===1?'请允许浏览器访问位置':watch!==null?'等待定位信号…':'定位失败，请重试');
   }
   el('locate').onclick=()=>{
     follow=true;
-    if(recording()){if(last)center(last);return}
+    if(watch!==null){if(last)center(last);return}
     const token=++generation;
     report('正在定位…');
     geo.getCurrentPosition(p=>{if(token===generation)show(p,false)},
       e=>{if(token===generation)fail(e)},options);
   };
   el('toggle').onclick=()=>{
-    if(recording()){stop();return}
+    if(active){pause();return}
+    clearTimeout(timeout);
+    flush();
     follow=true;
     segment=[];
-    const token=++generation;
-    report('等待定位信号…');
+    drawn=[];
+    active=true;
     started=Date.now();
-    watch=geo.watchPosition(p=>{if(token===generation)queue(p)},
-      e=>{if(token===generation)fail(e)},options);
+    if(watch===null){
+      const token=++generation;
+      watch=geo.watchPosition(p=>{if(token===generation)queue(p)},
+        e=>{if(token===generation)fail(e)},options);
+    }
+    if(latest && Date.now()-latest.timestamp<3000){
+      append(last);
+      center(last);
+      report('记录中 · 精度约 '+Math.round(latest.coords.accuracy)+' 米',true);
+    }else report('等待定位信号…');
     timer=setInterval(clock,1000);
     el('toggle').textContent='暂停记录';
     el('toggle').classList.add('active');
