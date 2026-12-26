@@ -14,11 +14,11 @@ main{height:100vh;height:100dvh;display:flex;flex-direction:column}
 #map{position:absolute;inset:0}
 button{font:inherit;font-weight:650;color:inherit;cursor:pointer;border:0;border-radius:16px;min-height:48px;background:white;touch-action:manipulation}
 button:active{filter:brightness(.9)}
-#status,#locate{position:absolute;background:white;box-shadow:0 3px 14px #10263824}
+#status,:is(#locate,#blackout){position:absolute;background:white;box-shadow:0 3px 14px #10263824}
 #status{top:max(14px,env(safe-area-inset-top));left:14px;border-radius:20px;padding:9px 14px;max-width:calc(100% - 76px);font-size:14px}
 #status:before{content:'';display:inline-block;width:9px;height:9px;background:#e59c31;border-radius:50%;margin-right:8px}
 #status.ok:before{background:#00a67c}
-#locate{right:14px;bottom:62px;padding:0 14px;display:flex;align-items:center;gap:7px;color:#095ac9}
+:is(#locate,#blackout){right:14px;bottom:62px;padding:0 14px;display:flex;align-items:center;gap:7px;color:#095ac9}
 #locate svg{width:21px;fill:none;stroke:currentColor;stroke-width:2}
 .maplibregl-ctrl-top-right{top:env(safe-area-inset-top)}
 .maplibregl-ctrl-group button{width:40px;height:40px;min-height:40px}
@@ -39,12 +39,12 @@ strong{font:650 clamp(24px,7vw,34px) system-ui;font-variant-numeric:tabular-nums
 @keyframes pulse{to{transform:scale(2.3);opacity:0}}
 .user i{position:absolute;left:-2px;bottom:24px;width:22px;height:18px;background:#075edb;clip-path:polygon(50% 0,100% 100%,50% 76%,0 100%)}
 @media(prefers-reduced-motion:reduce){.user:before{animation:none}}
-@media(max-height:500px){.panel{display:flex;align-items:center;justify-content:space-between}.summary{display:none}strong{font-size:21px}footer{padding:8px 16px}#toggle{padding:0 16px}#locate{left:12px;right:auto}}
+@media(max-height:500px){.panel{display:flex;align-items:center;justify-content:space-between}.summary{display:none}strong{font-size:21px}footer{padding:8px 16px}#toggle{padding:0 16px}:is(#locate,#blackout){left:12px;right:auto}}
 [hidden]{display:none!important}
 #history{position:absolute;bottom:62px;left:14px;padding:0 14px;box-shadow:0 3px 14px #10263824}
 .actions{display:flex;gap:10px;grid-column:1/-1}
 .actions button{flex:1;white-space:nowrap;padding:0 12px}
-#save{background:#67efd0}
+#save{background:#67efd0;color:#102638}
 #nav{display:flex;align-items:center;justify-content:space-between;grid-column:1/-1;background:#203e52;border-radius:14px;padding-left:14px}
 #nav a{color:#a6ffea;text-decoration:none;flex:1;padding:12px 0;font-weight:600}
 #dismiss{background:transparent;color:white;font-size:22px;width:48px}
@@ -59,7 +59,19 @@ article button{background:#102638;color:white;padding:0 16px;min-height:44px}
 canvas.thumb{width:80px;height:72px;border-radius:14px;background:#eaf4ff;flex:none}
 dialog small{color:#486279;line-height:1.6;margin-top:12px}
 dialog a{color:inherit}
-@media(max-height:500px){#history,#locate{bottom:38px}#history{left:146px}.panel{max-width:none;gap:8px}.actions{flex:1}#nav{position:absolute;bottom:88px;right:12px;max-width:225px}}
+@media(max-height:500px){#history,:is(#locate,#blackout){bottom:38px}#history{left:146px}.panel{max-width:none;gap:8px}.actions{flex:1}#nav{position:absolute;bottom:88px;right:12px;max-width:225px}}
+#blackout{background:#102638;color:white}
+footer{padding-top:0;touch-action:none;user-select:none}
+#grip{display:grid;place-items:center;background:transparent;min-height:34px;width:100%;cursor:ns-resize;touch-action:none}
+#grip:before{content:'';height:5px;width:52px;border-radius:5px;background:#9bb4c4}
+#sheet{overflow:hidden}
+#grip[aria-expanded="false"] + #sheet #nav{visibility:hidden}
+#curtain{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0;border-radius:0;background:black;color:transparent;touch-action:none;user-select:none;-webkit-touch-callout:none;outline:none}
+#curtain::backdrop{background:#000}
+#curtain[open]{display:grid;place-items:center}
+#curtain.hint,#curtain.holding{color:#bdc6cc}
+.dark .user:before{animation:none}
+.dark main{visibility:hidden}
 </style>
 </head>
 <body>
@@ -67,16 +79,20 @@ dialog a{color:inherit}
 <div class="viewport"><div id="map"></div>
 <div id="status" role="status">正在加载地图…</div>
 <button id="history">历史记录</button>
+<button id="blackout" hidden>☾ 省电黑屏</button>
 <button id="locate"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 0v4m0 16v4M0 12h4m16 0h4"/></svg>定位到我</button>
 </div>
-<footer><div class="panel">
+<footer>
+<button id="grip" aria-expanded="true" aria-controls="sheet" aria-label="收起菜单"></button>
+<div id="sheet"><div class="panel" id="controls">
 <div class="summary"><b>步行轨迹</b><span id="awake">暂停后可保存</span></div>
 <div><small>距离 · 公里</small><strong id="distance">0.00</strong></div>
 <div><small>记录时长</small><strong id="duration">00:00:00</strong></div>
 <div id="nav" hidden><a id="directions" target="_blank" rel="noopener noreferrer">驾车导航到存档点 ↗</a><button id="dismiss" aria-label="关闭导航">×</button></div>
 <div class="actions"><button id="toggle">开启新的区域</button><button id="save" hidden>保存本次</button></div>
-</div></footer>
+</div></div></footer>
 </main>
+<dialog id="curtain" aria-label="省电黑屏" oncontextmenu="return false">长按屏幕 2 秒退出黑屏</dialog>
 <dialog id="library" aria-labelledby="lib-title">
 <header><h2 id="lib-title">历史记录</h2><form method="dialog"><button aria-label="关闭历史记录">×</button></form></header>
 <div id="list"></div><p id="empty"></p>
@@ -112,6 +128,88 @@ function init(){
   let generation=0, pending, timeout, lastUpdate=-Infinity, wake=null;
   let active=false, nextPin=0, drawn, latest;
   const recording=()=>active;
+  // 收起后只保留把手；拖动期间地图随可用高度调整。
+  const sheet=el('sheet'), grip=el('grip'), panel=el('controls');
+  let drag=null, folded=false;
+  function fold(value){
+    folded=value;
+    panel.inert=value;
+    sheet.style.height=value?'0px':'';
+    grip.setAttribute('aria-expanded',String(!value));
+    grip.setAttribute('aria-label',value?'展开菜单':'收起菜单');
+    map.resize();
+  }
+  const footer=grip.parentElement;
+  footer.onpointerdown=e=>{
+    if(!e.isPrimary || e.button!==0 || e.target.closest('a,button:not(#grip)'))return;
+    drag={id:e.pointerId,y:e.clientY,h:sheet.offsetHeight,limit:panel.offsetHeight};
+    grip.setPointerCapture(e.pointerId);
+  };
+  grip.onpointermove=e=>{
+    if(drag?.id!==e.pointerId)return;
+    const h=Math.min(drag.limit,Math.max(0,drag.h+drag.y-e.clientY));
+    sheet.style.height=h+'px';
+  };
+  grip.onpointerup=e=>{
+    if(drag?.id!==e.pointerId)return;
+    const dy=e.clientY-drag.y;
+    drag=null;
+    fold(Math.abs(dy)<12?!folded:dy>0);
+  };
+  grip.onlostpointercapture=()=>{if(drag){drag=null;fold(folded)}};
+  grip.onclick=e=>{if(e.detail===0)fold(!folded)};
+
+  const curtain=el('curtain'), theme=document.querySelector('meta[name="theme-color"]');
+  let dark=false, hold, hint, lastAngle=0;
+  function recordButtons(){
+    el('locate').hidden=active;
+    el('blackout').hidden=!active;
+  }
+  function cancelHold(){
+    clearTimeout(hold);
+    curtain.classList.remove('holding');
+  }
+  function exitDark(){
+    if(!dark)return;
+    dark=false;
+    cancelHold();
+    clearTimeout(hint);
+    curtain.close();
+    document.body.classList.remove('dark');
+    theme.content='#102638';
+    map.resize();
+    map.getSource('track')?.setData(tracks);
+    if(last){
+      marker.setRotation(lastAngle).setLngLat(last);
+      if(!marker.getElement().isConnected)marker.addTo(map);
+      if(latest && active)report('记录中 · 精度约 '+Math.round(latest.coords.accuracy)+' 米',true);
+      if(follow)center(last);
+    }
+    el('distance').textContent=(meters/1000).toFixed(2);
+    clock();
+    if(active)timer=setInterval(clock,1000);
+  }
+  el('blackout').onclick=()=>{
+    if(!active || dark)return;
+    dark=true;
+    clearInterval(timer);
+    map.stop();
+    document.body.classList.add('dark');
+    theme.content='#000000';
+    curtain.showModal();
+    curtain.classList.add('hint');
+    hint=setTimeout(()=>curtain.classList.remove('hint'),2400);
+    keepAwake();
+  };
+  curtain.onpointerdown=e=>{
+    if(!e.isPrimary)return;
+    curtain.setPointerCapture(e.pointerId);
+    curtain.classList.add('holding');
+    hold=setTimeout(exitDark,2000);
+  };
+  curtain.onpointerup=curtain.onpointercancel=curtain.onlostpointercapture=cancelHold;
+  curtain.oncancel=e=>{e.preventDefault();exitDark()};
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelHold()});
   function pin(point){
     const n=nextPin++;
     const node=document.createElement('div');
@@ -166,13 +264,13 @@ function init(){
     if(!nextPin)pin(point);
     if(n){
       meters+=maplibregl.LngLat.convert(segment[n-1]).distanceTo(maplibregl.LngLat.convert(point));
-      el('distance').textContent=(meters/1000).toFixed(2);
+      if(!dark)el('distance').textContent=(meters/1000).toFixed(2);
     }
     segment.push(point);
     drawn.push(point);
     if(n>=2)drawn[n-1]=soften(segment[n-2],segment[n-1],point);
     if(n===1)tracks.features.push({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:drawn}});
-    if(n)map.getSource('track')?.setData(tracks);
+    if(n && !dark)map.getSource('track')?.setData(tracks);
   }
   function show(pos,save){
     const c=pos.coords, point=[c.longitude,c.latitude];
@@ -182,7 +280,9 @@ function init(){
       angle=bearing(last,point);
     if(save)append(point);
     arrow.hidden=watch===null || c.speed===0 || !Number.isFinite(angle);
-    marker.setRotation(arrow.hidden?0:angle).setLngLat(point);
+    lastAngle=arrow.hidden?0:angle;
+    if(dark){last=point;return}
+    marker.setRotation(lastAngle).setLngLat(point);
     if(!last)marker.addTo(map);
     last=point;
     if(follow){
@@ -225,6 +325,8 @@ function init(){
     if(mark && segment.length)pin(segment[segment.length-1]);
     elapsed+=Date.now()-started;
     active=false;
+    exitDark();
+    recordButtons();
     el('save').hidden=!dirty;
     clearInterval(timer);
     clock();
@@ -463,6 +565,7 @@ function init(){
     segment=[];
     drawn=[];
     active=true;
+    recordButtons();
     el('save').hidden=true;
     started=Date.now();
     startWatch();
