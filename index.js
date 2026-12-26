@@ -18,12 +18,12 @@ const login_page_button = document.getElementById("user_login_page")
 
 //跳转到user登陆界面的脚本
 login_page_button.addEventListener("click", async () => {
-    window.location = "/Sub_Page/login/Login_page.html"
+    window.location = "./Sub_Page/login/Login_page.html"
 })
 // ------------------------------------打开发邮箱工具界面---------------------------------
 const go_mail_send_tool_page_button = document.getElementById("go_mail_send_tool")
 
 //跳转到mall sned tool登陆界面的脚本
 go_mail_send_tool_page_button.addEventListener("click", async () => {
-    window.location = "/Sub_Page/mail_send_tool/mail_send_tool_main.html"
+    window.location = "./Sub_Page/mail_send_tool/mail_send_tool_main.html"
 })
