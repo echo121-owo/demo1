@@ -1,3 +1,209 @@
-<!DOCTYPE html>
-<html lang="cn">
-<head>发邮箱工具</head>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#102638">
+<title>步行轨迹 · ECHO</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css">
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#102638;background:#e5ecee;font:15px system-ui,sans-serif}
+main{height:100vh;height:100dvh;display:flex;flex-direction:column}
+.viewport{position:relative;flex:1;min-height:0}
+#map{position:absolute;inset:0}
+button{font:inherit;font-weight:650;color:inherit;cursor:pointer;border:0;border-radius:16px;min-height:48px;background:white;touch-action:manipulation}
+button:active{filter:brightness(.9)}
+#status,#locate{position:absolute;background:white;box-shadow:0 3px 14px #10263824}
+#status{top:max(14px,env(safe-area-inset-top));left:14px;border-radius:20px;padding:9px 14px;max-width:calc(100% - 76px);font-size:14px}
+#status:before{content:'';display:inline-block;width:9px;height:9px;background:#e59c31;border-radius:50%;margin-right:8px}
+#status.ok:before{background:#00a67c}
+#locate{right:14px;bottom:38px;padding:0 14px;display:flex;align-items:center;gap:7px;color:#095ac9}
+#locate svg{width:21px;fill:none;stroke:currentColor;stroke-width:2}
+.maplibregl-ctrl-top-right{top:env(safe-area-inset-top)}
+.maplibregl-ctrl-group button{width:40px;height:40px;min-height:40px}
+footer{background:#102638;color:white;padding:16px max(16px,env(safe-area-inset-left)) max(16px,env(safe-area-inset-bottom))}
+.panel{max-width:540px;margin:auto;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+small{display:block;font-size:13px;color:#bbcfdd;margin-bottom:3px}
+strong{font:650 clamp(24px,7vw,34px) system-ui;font-variant-numeric:tabular-nums}
+#toggle{grid-column:1/-1;background:#67efd0;color:#102638;font-size:17px}
+#toggle.active{background:#ffe2d8;color:#912f17}
+#awake{font-size:12px;color:#bbcfdd;align-self:center}
+.summary{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center}
+.user{width:24px;height:24px;border-radius:50%;border:3px solid white;background:#1574ff;box-shadow:0 1px 6px #003a8299}
+.user:before{content:'';position:absolute;inset:-4px;background:#187bff40;border-radius:50%;animation:pulse 2s infinite;z-index:-1}
+@keyframes pulse{to{transform:scale(2.3);opacity:0}}
+.user i{position:absolute;left:-2px;bottom:24px;width:22px;height:18px;background:#075edb;clip-path:polygon(50% 0,100% 100%,50% 76%,0 100%)}
+@media(prefers-reduced-motion:reduce){.user:before{animation:none}}
+@media(max-height:500px){.panel{display:flex;align-items:center;justify-content:space-between}.summary{display:none}strong{font-size:21px}footer{padding:8px 16px}#toggle{padding:0 16px}#locate{left:12px;right:auto}}
+</style>
+</head>
+<body>
+<main>
+<div class="viewport"><div id="map"></div>
+<div id="status" role="status">正在加载地图…</div>
+<button id="locate"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 0v4m0 16v4M0 12h4m16 0h4"/></svg>定位到我</button>
+</div>
+<footer><div class="panel">
+<div class="summary"><b>步行轨迹</b><span id="awake">仅本次页面保留</span></div>
+<div><small>距离 · 公里</small><strong id="distance">0.00</strong></div>
+<div><small>记录时长</small><strong id="duration">00:00:00</strong></div>
+<button id="toggle">开始记录</button>
+</div></footer>
+</main>
+<script src="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
+<script>
+const el = id => document.getElementById(id);
+function report(text, ok=false) {
+  el('status').textContent=text;
+  el('status').classList.toggle('ok',ok);
+}
+if (!window.maplibregl) report('地图组件加载失败，请联网刷新');
+else {
+  try { init(); } catch (e) { report('地图无法启动，请检查 WebGL 支持'); console.error(e); }
+}
+function init(){
+  const map=new maplibregl.Map({
+    container:'map', style:'https://tiles.openfreemap.org/styles/liberty',
+    center:[151.2093,-33.8688], zoom:12, attributionControl:false
+  });
+  map.addControl(new maplibregl.NavigationControl());
+  map.addControl(new maplibregl.AttributionControl({compact:true}));
+  const dot=document.createElement('div');
+  dot.className='user';
+  const arrow=document.createElement('i');
+  arrow.hidden=true;
+  dot.append(arrow);
+  const marker=new maplibregl.Marker({element:dot,rotationAlignment:'map'});
+  const tracks={type:'FeatureCollection',features:[]};
+  let segment, last, meters=0, elapsed=0, started, timer, watch=null, follow=false;
+  let generation=0, pending, timeout, lastUpdate=-Infinity, wake=null;
+  const recording=()=>watch!==null;
+  map.on('load',()=>{
+    map.addSource('track',{type:'geojson',data:tracks});
+    for(const [id,color,width] of [['outline','#fff',9],['route','#096fe5',5]]){
+      map.addLayer({id,type:'line',source:'track',
+        layout:{'line-cap':'round','line-join':'round'},
+        paint:{'line-color':color,'line-width':width}});
+    }
+  });
+  map.on('error',e=>{
+    if(!map.isStyleLoaded() && !map.getSource('track')) report('地图加载异常，请检查网络');
+    console.warn(e.error);
+  });
+  map.on('dragstart',()=>{follow=false});
+  const geo=navigator.geolocation;
+  const options={enableHighAccuracy:true,maximumAge:0,timeout:30000};
+  if(!isSecureContext || !geo){
+    report(!isSecureContext?'请使用 HTTPS 打开定位':'浏览器不支持定位');
+    el('toggle').disabled=el('locate').disabled=true;
+    return;
+  }
+  report('等待定位');
+  function center(point){map.jumpTo({center:point,zoom:Math.max(17,map.getZoom())})}
+  function bearing([x,y],[u,v]){
+    const r=Math.PI/180, d=(u-x)*r;
+    return Math.atan2(Math.sin(d)*Math.cos(v*r),
+      Math.cos(y*r)*Math.sin(v*r)-Math.sin(y*r)*Math.cos(v*r)*Math.cos(d))/r;
+  }
+  function show({coords:c},save){
+    const point=[c.longitude,c.latitude];
+    let angle=c.heading;
+    if(save){
+      if(segment.length){
+        const prev=segment[segment.length-1];
+        meters+=maplibregl.LngLat.convert(prev).distanceTo(maplibregl.LngLat.convert(point));
+        el('distance').textContent=(meters/1000).toFixed(2);
+        if(!Number.isFinite(angle) && (prev[0]!==point[0] || prev[1]!==point[1]))
+          angle=bearing(prev,point);
+      }
+      segment.push(point);
+      if(segment.length===2) tracks.features.push({type:'Feature',properties:{},geometry:{type:'LineString',coordinates:segment}});
+      if(segment.length>=2) map.getSource('track')?.setData(tracks);
+    }
+    arrow.hidden=!save || c.speed===0 || !Number.isFinite(angle);
+    marker.setRotation(arrow.hidden?0:angle).setLngLat(point);
+    if(!last) marker.addTo(map);
+    last=point;
+    if(follow){
+      if(!save || segment.length===1) center(point);
+      else map.setCenter(point);
+    }
+    report((save?'记录中':'已定位')+' · 精度约 '+Math.round(c.accuracy)+' 米',true);
+  }
+  // 每 100 毫秒最多绘制一次，保留窗口内最新的定位。
+  function flush(){
+    timeout=null;
+    if(pending){lastUpdate=performance.now();show(pending,true);pending=null}
+  }
+  function queue(pos){
+    pending=pos;
+    if(timeout==null) timeout=setTimeout(flush,Math.max(0,100-(performance.now()-lastUpdate)));
+  }
+  function clock(){
+    const seconds=Math.floor((elapsed+(recording()?Date.now()-started:0))/1000);
+    el('duration').textContent=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60]
+      .map(n=>String(n).padStart(2,'0')).join(':');
+  }
+  async function keepAwake(){
+    if(!recording() || document.hidden || wake) return;
+    const token=generation;
+    el('awake').textContent='请保持亮屏';
+    try{
+      const lock=await navigator.wakeLock.request('screen');
+      if(token!==generation || wake){await lock.release();return}
+      wake=lock;
+      el('awake').textContent='已开启常亮';
+      lock.addEventListener('release',()=>{
+        if(wake===lock){wake=null;el('awake').textContent='请保持亮屏'}
+      });
+    }catch{ /* 无权限或省电模式下由用户保持亮屏 */ }
+  }
+  document.addEventListener('visibilitychange',keepAwake);
+  function stop(){
+    generation++;
+    geo.clearWatch(watch);
+    clearTimeout(timeout);
+    flush();
+    elapsed+=Date.now()-started;
+    watch=null;
+    clearInterval(timer);
+    clock();
+    arrow.hidden=true;
+    wake?.release();
+    wake=null;
+    el('awake').textContent='仅本次页面保留';
+    el('toggle').textContent='继续记录';
+    el('toggle').classList.remove('active');
+    report('已暂停');
+  }
+  function fail(err){
+    if(err.code===1 && recording())stop();
+    report(err.code===1?'请允许浏览器访问位置':recording()?'等待定位信号…':'定位失败，请重试');
+  }
+  el('locate').onclick=()=>{
+    follow=true;
+    if(recording()){if(last)center(last);return}
+    const token=++generation;
+    report('正在定位…');
+    geo.getCurrentPosition(p=>{if(token===generation)show(p,false)},
+      e=>{if(token===generation)fail(e)},options);
+  };
+  el('toggle').onclick=()=>{
+    if(recording()){stop();return}
+    follow=true;
+    segment=[];
+    const token=++generation;
+    report('等待定位信号…');
+    started=Date.now();
+    watch=geo.watchPosition(p=>{if(token===generation)queue(p)},
+      e=>{if(token===generation)fail(e)},options);
+    timer=setInterval(clock,1000);
+    el('toggle').textContent='暂停记录';
+    el('toggle').classList.add('active');
+    keepAwake();
+  };
+}
+</script>
+</body>
+</html>
