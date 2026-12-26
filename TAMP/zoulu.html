@@ -18,7 +18,7 @@ button:active{filter:brightness(.9)}
 #status{top:max(14px,env(safe-area-inset-top));left:14px;border-radius:20px;padding:9px 14px;max-width:calc(100% - 76px);font-size:14px}
 #status:before{content:'';display:inline-block;width:9px;height:9px;background:#e59c31;border-radius:50%;margin-right:8px}
 #status.ok:before{background:#00a67c}
-#locate{right:14px;bottom:38px;padding:0 14px;display:flex;align-items:center;gap:7px;color:#095ac9}
+#locate{right:14px;bottom:62px;padding:0 14px;display:flex;align-items:center;gap:7px;color:#095ac9}
 #locate svg{width:21px;fill:none;stroke:currentColor;stroke-width:2}
 .maplibregl-ctrl-top-right{top:env(safe-area-inset-top)}
 .maplibregl-ctrl-group button{width:40px;height:40px;min-height:40px}
@@ -40,21 +40,49 @@ strong{font:650 clamp(24px,7vw,34px) system-ui;font-variant-numeric:tabular-nums
 .user i{position:absolute;left:-2px;bottom:24px;width:22px;height:18px;background:#075edb;clip-path:polygon(50% 0,100% 100%,50% 76%,0 100%)}
 @media(prefers-reduced-motion:reduce){.user:before{animation:none}}
 @media(max-height:500px){.panel{display:flex;align-items:center;justify-content:space-between}.summary{display:none}strong{font-size:21px}footer{padding:8px 16px}#toggle{padding:0 16px}#locate{left:12px;right:auto}}
+[hidden]{display:none!important}
+#history{position:absolute;bottom:62px;left:14px;padding:0 14px;box-shadow:0 3px 14px #10263824}
+.actions{display:flex;gap:10px;grid-column:1/-1}
+.actions button{flex:1;white-space:nowrap;padding:0 12px}
+#save{background:#67efd0}
+#nav{display:flex;align-items:center;justify-content:space-between;grid-column:1/-1;background:#203e52;border-radius:14px;padding-left:14px}
+#nav a{color:#a6ffea;text-decoration:none;flex:1;padding:12px 0;font-weight:600}
+#dismiss{background:transparent;color:white;font-size:22px;width:48px}
+dialog{width:min(94vw,480px);max-height:86dvh;padding:0 18px 18px;border:none;border-radius:22px;color:#102638}
+dialog::backdrop{background:#10263880}
+dialog header{position:sticky;top:0;background:white;display:flex;align-items:center;justify-content:space-between}
+dialog header button{width:44px;font-size:24px}
+h2{font-size:20px}
+article{display:flex;align-items:center;gap:14px;border-top:1px solid #dae3e8;padding:16px 0;overflow-wrap:anywhere}
+article p{margin:5px 0 10px;color:#456176;font-size:14px}
+article button{background:#102638;color:white;padding:0 16px;min-height:44px}
+canvas.thumb{width:80px;height:72px;border-radius:14px;background:#eaf4ff;flex:none}
+dialog small{color:#486279;line-height:1.6;margin-top:12px}
+dialog a{color:inherit}
+@media(max-height:500px){#history,#locate{bottom:38px}#history{left:146px}.panel{max-width:none;gap:8px}.actions{flex:1}#nav{position:absolute;bottom:88px;right:12px;max-width:225px}}
 </style>
 </head>
 <body>
 <main>
 <div class="viewport"><div id="map"></div>
 <div id="status" role="status">正在加载地图…</div>
+<button id="history">历史记录</button>
 <button id="locate"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 0v4m0 16v4M0 12h4m16 0h4"/></svg>定位到我</button>
 </div>
 <footer><div class="panel">
-<div class="summary"><b>步行轨迹</b><span id="awake">仅本次页面保留</span></div>
+<div class="summary"><b>步行轨迹</b><span id="awake">暂停后可保存</span></div>
 <div><small>距离 · 公里</small><strong id="distance">0.00</strong></div>
 <div><small>记录时长</small><strong id="duration">00:00:00</strong></div>
-<button id="toggle">开始记录</button>
+<div id="nav" hidden><a id="directions" target="_blank" rel="noopener noreferrer">步行导航到存档点 ↗</a><button id="dismiss" aria-label="关闭导航">×</button></div>
+<div class="actions"><button id="toggle">开始记录</button><button id="save" hidden>保存本次</button></div>
 </div></footer>
 </main>
+<dialog id="library" aria-labelledby="lib-title">
+<header><h2 id="lib-title">历史记录</h2><form method="dialog"><button aria-label="关闭历史记录">×</button></form></header>
+<div id="list"></div><p id="empty"></p>
+<small>手机熄屏会停止定位，每次拐弯之前记得亮屏一下让工具更新位置</small>
+<small>仅保存在此浏览器 · 地区数据 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap 贡献者</a></small>
+</dialog>
 <script src="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
 <script>
 const el = id => document.getElementById(id);
@@ -92,7 +120,8 @@ function init(){
     const label=document.createElement('b');
     label.textContent=n;
     node.append(label);
-    new maplibregl.Marker({element:node,anchor:'bottom'}).setLngLat(point).addTo(map);
+    pinPoints.push(point);
+    pins.push(new maplibregl.Marker({element:node,anchor:'bottom'}).setLngLat(point).addTo(map));
   }
   // 只调整显示线的中间点，原始定位、端点和里程保持不变。
   function soften(a,b,c){
@@ -123,9 +152,7 @@ function init(){
   if(!isSecureContext || !geo){
     report(!isSecureContext?'请使用 HTTPS 打开定位':'浏览器不支持定位');
     el('toggle').disabled=el('locate').disabled=true;
-    return;
-  }
-  report('等待定位');
+  }else report('等待定位');
   function center(point){map.jumpTo({center:point,zoom:Math.max(17,map.getZoom())})}
   function bearing([x,y],[u,v]){
     const r=Math.PI/180, d=(u-x)*r;
@@ -134,6 +161,8 @@ function init(){
   }
   function append(point){
     const n=segment.length;
+    dirty=true;
+    if(!n)parts.push(segment);
     if(!nextPin)pin(point);
     if(n){
       meters+=maplibregl.LngLat.convert(segment[n-1]).distanceTo(maplibregl.LngLat.convert(point));
@@ -173,9 +202,7 @@ function init(){
     if(timeout==null) timeout=setTimeout(flush,Math.max(0,100-(performance.now()-lastUpdate)));
   }
   function clock(){
-    const seconds=Math.floor((elapsed+(recording()?Date.now()-started:0))/1000);
-    el('duration').textContent=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60]
-      .map(n=>String(n).padStart(2,'0')).join(':');
+    el('duration').textContent=duration(elapsed+(recording()?Date.now()-started:0));
   }
   async function keepAwake(){
     if(watch===null || document.hidden || wake) return;
@@ -198,6 +225,7 @@ function init(){
     if(mark && segment.length)pin(segment[segment.length-1]);
     elapsed+=Date.now()-started;
     active=false;
+    el('save').hidden=!dirty;
     clearInterval(timer);
     clock();
     el('toggle').textContent='继续记录';
@@ -215,7 +243,7 @@ function init(){
       wake?.release();
       wake=null;
       arrow.hidden=true;
-      el('awake').textContent='仅本次页面保留';
+      el('awake').textContent='暂停后可保存';
     }
     report(err.code===1?'请允许浏览器访问位置':watch!==null?'等待定位信号…':'定位失败，请重试');
   }
@@ -227,6 +255,201 @@ function init(){
     geo.getCurrentPosition(p=>{if(token===generation)show(p,false)},
       e=>{if(token===generation)fail(e)},options);
   };
+  function startWatch(){
+    if(watch===null){
+      const token=++generation;
+      watch=geo.watchPosition(p=>{if(token===generation)queue(p)},
+        e=>{if(token===generation)fail(e)},options);
+    }
+  }
+  // 分段保存经纬度。每个点用两个 32 位整数，精度为千万分之一度。
+  const parts=[], pins=[], pinPoints=[];
+  let dirty=false, dbPromise, lookupAllowed, lastLookup=0;
+  const places=new Map();
+  function pack(points){
+    const data=new Int32Array(points.length*2);
+    points.forEach(([x,y],i)=>{
+      data[i*2]=Math.round(x*1e7);
+      data[i*2+1]=Math.round(y*1e7);
+    });
+    return data;
+  }
+  function unpack(data){
+    const points=[];
+    for(let i=0;i<data.length;i+=2)points.push([data[i]/1e7,data[i+1]/1e7]);
+    return points;
+  }
+  function database(){
+    if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{
+      const req=indexedDB.open('echo-walk',1);
+      req.onupgradeneeded=()=>req.result.createObjectStore('routes',{autoIncrement:true});
+      req.onsuccess=()=>resolve(req.result);
+      req.onerror=()=>reject(req.error);
+    }).catch(error=>{dbPromise=null;throw error});
+    return dbPromise;
+  }
+  async function store(record){
+    const db=await database();
+    return new Promise((resolve,reject)=>{
+      const tx=db.transaction('routes','readwrite');
+      tx.oncomplete=resolve;
+      tx.onabort=()=>reject(tx.error);
+      tx.objectStore('routes').add(record);
+    });
+  }
+  const pad=n=>String(n).padStart(2,'0');
+  function stamp(t){
+    const d=new Date(t);
+    return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+[d.getHours(),d.getMinutes(),d.getSeconds()].map(pad).join(':');
+  }
+  function duration(ms){
+    const t=Math.floor(ms/1000);
+    return [Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(pad).join(':');
+  }
+  async function suburb([x,y]){
+    const key='lat='+y.toFixed(3)+'&lon='+x.toFixed(3);
+    if(places.has(key))return places.get(key);
+    if(lookupAllowed===undefined)lookupAllowed=confirm('允许用 OpenStreetMap 查询地区名吗？仅发送存档点的近似坐标（保留三位小数）。取消可手动填写。此选择仅本页有效。');
+    if(lookupAllowed && Date.now()-lastLookup>=1100){
+      lastLookup=Date.now();
+      const controller=new AbortController();
+      const timeout=setTimeout(()=>controller.abort(),5000);
+      try{
+        const response=await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&accept-language=en&'+key,{signal:controller.signal});
+        if(response.ok){
+          const a=(await response.json()).address || {};
+          const name=a.suburb || a.quarter || a.neighbourhood || a.village || a.town || a.city;
+          if(name){places.set(key,name);return name}
+        }
+      }catch{}finally{clearTimeout(timeout)}
+    }
+    const name=prompt('请输入存档点的地区名，例如 Clayton。留空使用「步行」。');
+    return name===null?null:name.trim() || '步行';
+  }
+  function clearRoute(){
+    parts.length=pinPoints.length=tracks.features.length=0;
+    pins.splice(0).forEach(m=>m.remove());
+    nextPin=meters=elapsed=0;
+    dirty=false;
+    segment=[];drawn=[];
+    map.getSource('track')?.setData(tracks);
+    el('distance').textContent='0.00';
+    clock();
+    el('nav').hidden=el('save').hidden=true;
+    el('toggle').textContent='开始记录';
+  }
+  el('save').onclick=async()=>{
+    if(active || !dirty)return;
+    const time=Date.now(), endpoint=parts.at(-1).at(-1);
+    const buttons=['save','toggle','history'].map(el);
+    buttons.forEach(b=>b.disabled=true);
+    el('save').textContent='保存中…';
+    try{
+      const name=await suburb(endpoint);
+      if(name===null)return;
+      await store({name:name+' · '+stamp(time),time,meters,elapsed,parts:parts.map(pack),pins:pack(pinPoints)});
+      if(watch!==null)geo.clearWatch(watch);
+      generation++;
+      clearTimeout(timeout);
+      pending=timeout=watch=latest=last=null;
+      marker.remove();
+      wake?.release();wake=null;
+      clearRoute();
+      el('awake').textContent='已保存到本机';
+      report('保存成功，可在历史记录中查看',true);
+    }catch(e){
+      console.error(e);
+      alert('保存失败，路线仍在当前页面。请检查浏览器存储权限和剩余空间后重试。');
+    }finally{
+      buttons.forEach(b=>b.disabled=false);
+      el('save').textContent='保存本次';
+    }
+  };
+  // 仅在打开历史时绘制缩略图，各段分开描线，不存储位图。
+  function preview(data){
+    const cv=document.createElement('canvas');
+    cv.className='thumb';
+    cv.width=160;cv.height=144;
+    const ctx=cv.getContext('2d');
+    let left=Infinity,right=-Infinity,top=-Infinity,bottom=Infinity;
+    for(const line of data)for(let i=0;i<line.length;i+=2){
+      left=Math.min(left,line[i]);right=Math.max(right,line[i]);
+      bottom=Math.min(bottom,line[i+1]);top=Math.max(top,line[i+1]);
+    }
+    const cos=Math.cos((top+bottom)*Math.PI/36e8);
+    const scale=Math.min(134/Math.max(1,(right-left)*cos),118/Math.max(1,top-bottom));
+    ctx.strokeStyle='#1473d5';ctx.lineWidth=5;ctx.lineJoin=ctx.lineCap='round';
+    for(const line of data){
+      ctx.beginPath();
+      for(let i=0;i<line.length;i+=2){
+        const x=80+(line[i]-(left+right)/2)*scale*cos,y=72+((top+bottom)/2-line[i+1])*scale;
+        if(!i)ctx.moveTo(x,y);
+        ctx.lineTo(x,y);
+      }
+      ctx.stroke();
+    }
+    return cv;
+  }
+  function restore(r){
+    if(active){alert('请先暂停当前记录。');return}
+    if(dirty && !confirm('当前路线尚未保存。放弃当前路线并打开这条存档吗？'))return;
+    el('library').close();
+    clearRoute();
+    for(const data of r.parts){
+      const raw=unpack(data);
+      parts.push(raw);
+      if(raw.length<2)continue;
+      const coordinates=raw.map((p,i)=>i && i<raw.length-1?soften(raw[i-1],p,raw[i+1]):p);
+      tracks.features.push({type:'Feature',properties:{},geometry:{type:'LineString',coordinates}});
+    }
+    map.getSource('track')?.setData(tracks);
+    unpack(r.pins).forEach(pin);
+    meters=r.meters;elapsed=r.elapsed;
+    el('distance').textContent=(meters/1000).toFixed(2);
+    clock();
+    const end=parts.at(-1).at(-1);
+    follow=false;
+    center(end);
+    el('directions').href='https://www.google.com/maps/dir/?api=1&destination='+encodeURIComponent(end[1]+','+end[0])+'&travelmode=walking';
+    el('nav').hidden=false;
+    el('toggle').textContent='继续记录';
+    report('已恢复 · 暂停中',true);
+    if(geo && isSecureContext){startWatch();keepAwake()}
+  }
+  el('dismiss').onclick=()=>el('nav').hidden=true;
+  el('history').onclick=async()=>{
+    const dialog=el('library'), list=el('list');
+    list.replaceChildren();
+    dialog.showModal();
+    el('empty').textContent='读取中…';
+    try{
+      const db=await database();
+      const req=db.transaction('routes').objectStore('routes').openCursor(null,'prev');
+      req.onerror=()=>el('empty').textContent='读取失败，请检查存储权限';
+      req.onsuccess=()=>{
+        const c=req.result;
+        if(!dialog.open)return;
+        if(!c){el('empty').textContent=list.childElementCount?'':'暂无记录。暂停步行后，点击「保存本次」。';return}
+        const r=c.value, item=document.createElement('article');
+        const info=document.createElement('div'), name=document.createElement('b');
+        name.textContent=r.name;
+        const meta=document.createElement('p');
+        meta.textContent=(r.meters/1000).toFixed(2)+' 公里 · '+duration(r.elapsed);
+        const open=document.createElement('button');
+        open.textContent='从这里继续';
+        const id=c.key;
+        open.onclick=()=>{
+          const get=db.transaction('routes').objectStore('routes').get(id);
+          get.onsuccess=()=>restore(get.result);
+          get.onerror=()=>alert('无法读取此路线');
+        };
+        info.append(name,meta,open);
+        item.append(preview(r.parts),info);
+        list.append(item);
+        c.continue();
+      };
+    }catch{el('empty').textContent='无法打开本机数据库，请检查浏览器存储权限。'}
+  };
   el('toggle').onclick=()=>{
     if(active){pause();return}
     clearTimeout(timeout);
@@ -235,12 +458,9 @@ function init(){
     segment=[];
     drawn=[];
     active=true;
+    el('save').hidden=true;
     started=Date.now();
-    if(watch===null){
-      const token=++generation;
-      watch=geo.watchPosition(p=>{if(token===generation)queue(p)},
-        e=>{if(token===generation)fail(e)},options);
-    }
+    startWatch();
     if(latest && Date.now()-latest.timestamp<3000){
       append(last);
       center(last);
