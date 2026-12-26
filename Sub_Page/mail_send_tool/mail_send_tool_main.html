@@ -92,7 +92,7 @@ footer{padding-top:0;touch-action:none;user-select:none}
 <div class="actions"><button id="toggle">开启新的区域</button><button id="save" hidden>保存本次</button></div>
 </div></div></footer>
 </main>
-<dialog id="curtain" aria-label="省电黑屏" oncontextmenu="return false">长按屏幕 2 秒退出黑屏</dialog>
+<dialog id="curtain" aria-label="省电黑屏" oncontextmenu="return false">长按屏幕 1 秒退出黑屏</dialog>
 <dialog id="library" aria-labelledby="lib-title">
 <header><h2 id="lib-title">历史记录</h2><form method="dialog"><button aria-label="关闭历史记录">×</button></form></header>
 <div id="list"></div><p id="empty"></p>
@@ -160,7 +160,7 @@ function init(){
   grip.onclick=e=>{if(e.detail===0)fold(!folded)};
 
   const curtain=el('curtain'), theme=document.querySelector('meta[name="theme-color"]');
-  let dark=false, hold, hint, lastAngle=0;
+  let dark=false, darkFullscreen=false, hold, hint, lastAngle=0;
   function recordButtons(){
     el('locate').hidden=active;
     el('blackout').hidden=!active;
@@ -172,6 +172,10 @@ function init(){
   function exitDark(){
     if(!dark)return;
     dark=false;
+    if(darkFullscreen){
+      darkFullscreen=false;
+      if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+    }
     cancelHold();
     clearTimeout(hint);
     curtain.close();
@@ -197,6 +201,12 @@ function init(){
     document.body.classList.add('dark');
     theme.content='#000000';
     curtain.showModal();
+    if(!document.fullscreenElement && document.documentElement.requestFullscreen){
+      document.documentElement.requestFullscreen().then(()=>{
+        if(dark)darkFullscreen=true;
+        else if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+      }).catch(()=>{});
+    }
     curtain.classList.add('hint');
     hint=setTimeout(()=>curtain.classList.remove('hint'),2400);
     keepAwake();
@@ -205,10 +215,16 @@ function init(){
     if(!e.isPrimary)return;
     curtain.setPointerCapture(e.pointerId);
     curtain.classList.add('holding');
-    hold=setTimeout(exitDark,2000);
+    hold=setTimeout(exitDark,1000);
   };
   curtain.onpointerup=curtain.onpointercancel=curtain.onlostpointercapture=cancelHold;
   curtain.oncancel=e=>{e.preventDefault();exitDark()};
+  document.addEventListener('fullscreenchange',()=>{
+    if(darkFullscreen && !document.fullscreenElement){
+      darkFullscreen=false;
+      exitDark();
+    }
+  });
   document.addEventListener('visibilitychange',()=>{if(document.hidden)cancelHold()});
   function pin(point){
     const n=nextPin++;
